@@ -4,6 +4,8 @@ import { runScheduledPublish } from "@/lib/publish/publish";
 import { runDispatchReminders } from "@/lib/publish/reminders";
 import { flushPageviews } from "@/lib/analytics/track";
 import { bufferedCount } from "@/lib/analytics/buffer";
+import { db } from "@/lib/db";
+import { waitForDatabase } from "@/lib/jobs/wake";
 import { planTick } from "@/lib/jobs/tick-plan";
 import { readScheduleHint, writeScheduleHint } from "@/lib/jobs/schedule-hint";
 import { computeNextDue } from "@/lib/jobs/schedule";
@@ -57,6 +59,9 @@ export async function POST(request: Request) {
   }
 
   try {
+    // The database sleeps between two ticks; the first connection only wakes it
+    // and fails itself (docs/decisions/0036-job-weckt-datenbank.md).
+    await waitForDatabase(() => db.$queryRaw`SELECT 1`);
     const result = await runScheduledPublish(now);
     // Der Erinnerungslauf darf die Veröffentlichung nicht kippen: schlägt der
     // Mailversand fehl, steht das im Ergebnis, der Job bleibt aber erfolgreich.
@@ -109,6 +114,7 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Job fehlgeschlagen.";
+    console.error("[job] Lauf fehlgeschlagen:", message);
     return NextResponse.json({ ok: false, error: message }, { status: 500 });
   }
 }

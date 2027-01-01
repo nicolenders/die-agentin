@@ -2,6 +2,8 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { db } from "@/lib/db";
 import { normalizePath } from "@/lib/analytics/path";
+import { armFallbackFlush } from "@/lib/analytics/fallback";
+import { waitForDatabase } from "@/lib/jobs/wake";
 import {
   bufferPageview,
   takeBufferedPageviews,
@@ -85,6 +87,16 @@ export async function recordPageview(opts: { rawPath: string; headers: Headers }
     country: country.slice(0, 2).toUpperCase() || "XX",
     visitorHash,
   });
+  armFallbackFlush(flushWithoutJob);
+}
+
+/** Fallback when the job never fetched the buffer: wake the database, then write. */
+async function flushWithoutJob(): Promise<void> {
+  await waitForDatabase(() => db.$queryRaw`SELECT 1`);
+  const written = await flushPageviews();
+  console.warn(
+    `[analytics] ${written} Seitenaufrufe ohne den Job abgelegt. Läuft der Scheduler-Job noch?`,
+  );
 }
 
 /**
